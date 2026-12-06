@@ -723,12 +723,14 @@ async function manageMatch(id) {
       <button onclick="addGoal('${id}')">Aggiungi gol</button></div>`}`;
   const girBlock = `<p class="mut">Dove si gioca:</p><select onchange="setM('${id}',{is_home:this.value==='1'})"><option value="1" ${isHome(m) ? 'selected' : ''}>🏠 In casa</option><option value="0" ${isHome(m) ? '' : 'selected'}>🚌 Fuori casa</option></select><p class="mut">Girone:</p><select onchange="setM('${id}',{phase:this.value})">${Object.keys(PH).map(k => `<option value="${k}" ${(m.phase || 'andata') === k ? 'selected' : ''}>${PH[k]}</option>`).join('')}</select>`;
   const forceBlock = `${m.outcome === 'sconfitta' ? `<label class="row" style="justify-content:flex-start;padding:6px 0"><input type="checkbox" style="width:auto" ${m.force_vote ? 'checked' : ''} onchange="setM('${id}',{force_vote:this.checked})"> Consenti comunque il voto MVP (forzatura)</label>` : ''}`;
+  const lostNV = m.outcome === 'sconfitta' && !m.force_vote; // partita persa senza forzatura: l'MVP non si vota, si chiude e basta
   const need = curProg ? Math.max(1, Math.ceil(curProg.eligible * (m.min_pct ?? 50) / 100)) : 1;
-  const closeBtns = m.status !== 'open' ? '' : (!curProg || curProg.voted >= need)
+  const closeBtns = lostNV ? (m.status === 'closed' ? '' : `<button class="s" onclick="if(confirm('Chiudere la partita? È persa: nessun MVP e nessuna votazione.'))closeLost('${id}')">Chiudi partita (persa, nessun MVP)</button>`)
+    : m.status !== 'open' ? '' : (!curProg || curProg.voted >= need)
     ? `<button class="s" onclick="if(confirm('Chiudere la votazione e proclamare l’MVP?'))closeVote('${id}',false)">Chiudi e proclama MVP</button>`
     : `<button class="s" onclick="if(confirm('Chiudere SENZA proclamare l’MVP?'))closeVote('${id}',false)">Chiudi senza MVP</button><button class="g s" onclick="if(confirm('Proclamare comunque l’MVP?'))closeVote('${id}',true)">Proclama comunque</button>`;
-  const quorumBlock = `<p class="mut">Votanti minimi: <input type="number" min="0" max="100" step="5" value="${m.min_pct ?? 50}" style="width:84px;display:inline-block" onchange="setM('${id}',{min_pct:Math.min(100,Math.max(0,Number(this.value)||0))})"> % degli aventi diritto (0 = basta 1 voto)</p>${curProg ? `<p class="mut">${curProg.voted < need ? '⚠ ' : ''}Ora hanno votato ${curProg.voted} su ${curProg.eligible}: servono almeno ${need}.</p>` : ''}`;
-  const durBlock = `<p class="mut">${m.status === 'open' ? 'Scadenza del voto (conta da adesso, oppure scegli giorno e ora):' : 'Durata della votazione:'}</p><div class="row"><select id="dur" style="flex:1" onchange="$('dlw').style.display=this.value==='at'?'':'none'"><option value="">Nessuna scadenza</option>${[3, 6, 12, 24, 48, 72].map(n => `<option value="${n}">${n} ore</option>`).join('')}<option value="at">📅 Chiudi a un orario preciso…</option></select><button class="s" ${m.outcome ? '' : 'disabled style="opacity:.5"'} onclick="openVote('${id}')">${m.status === 'open' ? 'Aggiorna' : 'Apri voto'}</button></div>
+  const quorumBlock = lostNV ? '' : `<p class="mut">Votanti minimi: <input type="number" min="0" max="100" step="5" value="${m.min_pct ?? 50}" style="width:84px;display:inline-block" onchange="setM('${id}',{min_pct:Math.min(100,Math.max(0,Number(this.value)||0))})"> % degli aventi diritto (0 = basta 1 voto)</p>${curProg ? `<p class="mut">${curProg.voted < need ? '⚠ ' : ''}Ora hanno votato ${curProg.voted} su ${curProg.eligible}: servono almeno ${need}.</p>` : ''}`;
+  const durBlock = lostNV ? `<p class="mut">Partita persa: l’MVP non si vota, quindi non serve aprire la votazione. ${m.status === 'closed' ? 'La partita è chiusa.' : 'Chiudi la partita qui sotto per archiviarla (nessuna notifica ai compagni).'} Se vuoi comunque far votare l’MVP, spunta la forzatura nella sezione «Risultato e marcatori».</p>` : `<p class="mut">${m.status === 'open' ? 'Scadenza del voto (conta da adesso, oppure scegli giorno e ora):' : 'Durata della votazione:'}</p><div class="row"><select id="dur" style="flex:1" onchange="$('dlw').style.display=this.value==='at'?'':'none'"><option value="">Nessuna scadenza</option>${[3, 6, 12, 24, 48, 72].map(n => `<option value="${n}">${n} ore</option>`).join('')}<option value="at">📅 Chiudi a un orario preciso…</option></select><button class="s" ${m.outcome ? '' : 'disabled style="opacity:.5"'} onclick="openVote('${id}')">${m.status === 'open' ? 'Aggiorna' : 'Apri voto'}</button></div>
   <div id="dlw" style="display:none"><p class="mut" style="margin:6px 0 0">La votazione si chiude il:</p><input id="dl" type="datetime-local" value="${dtLocal(m.voting_deadline && new Date(m.voting_deadline) > Date.now() ? m.voting_deadline : defDeadline())}" style="max-width:260px"></div>${m.outcome ? '' : '<p class="mut">Per aprire il voto imposta prima l’esito (qui sopra): serve a sapere se l’MVP si può votare.</p>'}`;
   let extraList = '';
   if (admin && m.voters === 'extra') {
@@ -1911,7 +1913,9 @@ async function matchView(id) {
   if (m.status === 'draft') h += callupInfo(m);
   if (m.is_test) h += '<div class="pv"><span>🧪 <b>Partita di test.</b> La vedono solo gli admin e non conta nell’albo MVP.' + (asPlayer ? ' Sei in Vista giocatore: qui provi l’esperienza di un compagno, ma i compagni veri non la vedono.' : ' Eliminala quando hai finito.') + '</span></div>';
   if (m.status === 'open' && m.voting_deadline) h += `<div class="card"><b class="cd" data-live="1" data-d="${m.voting_deadline}">${cdText(m.voting_deadline).text}</b> <span class="mut">(${new Date(m.voting_deadline).toLocaleString('it-IT', { weekday: 'long', hour: '2-digit', minute: '2-digit' })})</span></div>`;
-  if (m.status === 'closed' && m.quorum_met === false) {
+  if (m.status === 'closed' && m.outcome === 'sconfitta' && !m.force_vote) {
+    h += '<div class="card mut">Partita persa: l’MVP non si vota.</div>';
+  } else if (m.status === 'closed' && m.quorum_met === false) {
     h += `<div class="card"><b>Votanti insufficienti</b><p class="mut">Hanno votato ${m.voted_final} su ${m.eligible_final}: il minimo era ${Math.max(1, Math.ceil(m.eligible_final * (m.min_pct ?? 50) / 100))}. Per questa partita non viene proclamato nessun MVP.</p></div>`;
   } else if (m.status === 'closed') {
     const rs = (await q(sb.from('match_results').select('*').eq('match_id', id).order('position').order('points', { ascending: false }))).filter(r => r.position <= 3);
@@ -1994,6 +1998,8 @@ function saveVote(mid, max = 3) {
     if (left.length) alert(`Voto registrato ✓\n\nHai dato ${listIt(done.map(m => m[1] + ' ' + m[0]))}. Se vuoi, puoi ancora aggiungere ${listIt(left.map(m => m[1] + ' ' + m[0]))} e premere «Aggiorna il voto».`);
   }, true, left.length ? '' : 'Voto registrato ✓');
 }
+// Partita persa (senza forzatura): passa direttamente a «Chiusa», senza aprire il voto e senza notifiche
+const closeLost = id => act(() => q(sb.from('matches').update({ status: 'closed', voting_deadline: null }).eq('id', id)), true, 'Partita chiusa ✓');
 const closeVote = (id, force) => act(() => q(sb.rpc('close_voting', { p_match: id, p_force: !!force })), true, 'Votazione chiusa ✓').then(pokeNotif);
 // data/ora per il campo «datetime-local» (ora del telefono): "2026-10-14T21:00"
 const dtLocal = d => { const x = new Date(d); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
